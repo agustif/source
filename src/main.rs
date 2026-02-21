@@ -1,16 +1,14 @@
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
-use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
-mod config;
-mod fetch;
-mod convert;
-mod serve;
 mod cache;
+mod config;
+mod convert;
+mod fetch;
 
 #[derive(Parser)]
 #[command(name = "source")]
-#[command(about = "Fetch and serve AI-ready documentation", long_about = None)]
+#[command(about = "Fetch AI-ready documentation from manifest", long_about = None)]
 #[command(version)]
 struct Cli {
     #[command(subcommand)]
@@ -42,17 +40,6 @@ enum Commands {
         cache_dir: PathBuf,
     },
 
-    /// Serve fetched resources via HTTP
-    Serve {
-        /// Directory to serve
-        #[arg(default_value = ".")]
-        dir: PathBuf,
-
-        /// Port to serve on
-        #[arg(short, long, default_value = "3333")]
-        port: u16,
-    },
-
     /// List cached resources
     List {
         /// Cache directory
@@ -68,15 +55,7 @@ enum Commands {
     },
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    tracing_subscriber::registry()
-        .with(tracing_subscriber::EnvFilter::new(
-            std::env::var("RUST_LOG").unwrap_or_else(|_| "info".into()),
-        ))
-        .with(tracing_subscriber::fmt::layer())
-        .init();
-
+fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
 
     match cli.command {
@@ -87,10 +66,7 @@ async fn main() -> anyhow::Result<()> {
             dry_run,
             cache_dir,
         } => {
-            fetch::run(sources_file, parallel, force, dry_run, cache_dir).await?;
-        }
-        Commands::Serve { dir, port } => {
-            serve::run(dir, port).await?;
+            fetch::run(sources_file, parallel, force, dry_run, cache_dir)?;
         }
         Commands::List { cache_dir } => {
             cache::list(cache_dir)?;

@@ -4,34 +4,26 @@ use scraper::{Html, Selector};
 use std::path::PathBuf;
 
 pub fn to_markdown(input_path: &PathBuf) -> Result<PathBuf> {
-    let content = std::fs::read_to_string(input_path)?;
     let ext = input_path
         .extension()
         .and_then(|s| s.to_str())
         .unwrap_or("")
         .to_lowercase();
 
-    let (markdown, output_path) = match ext.as_str() {
-        "md" => (content, input_path.to_path_buf()),
-        "html" | "htm" => {
-            let md = html_to_markdown(&content);
-            let output = input_path.with_extension("md");
-            (md, output)
-        }
-        _ => {
-            let md = format!("```\n{}\n```", content);
-            let output = input_path.with_extension(format!("{}.md", ext));
-            (md, output)
-        }
-    };
-
-    if output_path != *input_path {
-        if let Some(parent) = output_path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(&output_path, markdown)?;
-        std::fs::remove_file(input_path)?;
+    // Only convert HTML files, everything else stays as-is
+    if ext != "html" && ext != "htm" {
+        return Ok(input_path.clone());
     }
+
+    let content = std::fs::read_to_string(input_path)?;
+    let markdown = html_to_markdown(&content);
+    let output_path = input_path.with_extension("md");
+
+    if let Some(parent) = output_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(&output_path, &markdown)?;
+    std::fs::remove_file(input_path)?;
 
     Ok(output_path)
 }

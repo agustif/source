@@ -5,8 +5,6 @@ use std::path::Path;
 #[derive(Debug, Clone, Deserialize)]
 pub struct SourceConfig {
     pub resources: Vec<Resource>,
-    #[serde(default = "default_cache_dir")]
-    pub cache_dir: String,
     #[serde(default = "default_timeout")]
     pub timeout: u64,
 }
@@ -25,8 +23,6 @@ pub struct Resource {
     pub depth: Option<usize>,
     #[serde(default)]
     pub branch: Option<String>,
-    #[serde(default)]
-    pub overwrite: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize)]
@@ -37,38 +33,12 @@ pub enum SourceType {
     Git,
 }
 
-fn default_cache_dir() -> String {
-    ".source-cache".into()
-}
-
 fn default_timeout() -> u64 {
     30
 }
 
 fn default_convert() -> String {
     "markdown".into()
-}
-
-pub fn find_sources_file() -> Result<std::path::PathBuf> {
-    let candidates = [
-        "Sources",
-        "sources",
-        "Sources.toml",
-        "sources.toml",
-        ".sources",
-        ".sources.toml",
-    ];
-
-    for candidate in candidates {
-        if Path::new(candidate).exists() {
-            return Ok(candidate.into());
-        }
-    }
-
-    anyhow::bail!(
-        "No Sources file found. Looked for: {}",
-        candidates.join(", ")
-    )
 }
 
 pub fn parse_file(path: &Path) -> Result<SourceConfig> {

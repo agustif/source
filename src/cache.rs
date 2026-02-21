@@ -2,36 +2,30 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-use tracing::info;
+use std::sync::Mutex;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CacheEntry {
     pub url: String,
     pub output: String,
     pub fetched_at: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub content_type: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub size: Option<u64>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct Cache {
     dir: PathBuf,
-    entries: Arc<Mutex<HashMap<String, CacheEntry>>>,
+    entries: Mutex<HashMap<String, CacheEntry>>,
 }
 
 impl Cache {
     pub fn new<P: AsRef<Path>>(dir: P) -> Result<Self> {
         let dir = dir.as_ref().to_path_buf();
         std::fs::create_dir_all(&dir)?;
-
         let entries = Self::load(&dir)?;
 
         Ok(Cache {
             dir,
-            entries: Arc::new(Mutex::new(entries)),
+            entries: Mutex::new(entries),
         })
     }
 
@@ -44,7 +38,6 @@ impl Cache {
 
         let content = std::fs::read_to_string(&cache_file)?;
         let entries: Vec<CacheEntry> = serde_json::from_str(&content)?;
-
         Ok(entries.into_iter().map(|e| (e.url.clone(), e)).collect())
     }
 
@@ -54,10 +47,6 @@ impl Cache {
         let content = serde_json::to_string_pretty(&entries)?;
         std::fs::write(&cache_file, content)?;
         Ok(())
-    }
-
-    pub fn get(&self, url: &str) -> Option<CacheEntry> {
-        self.entries.lock().unwrap().get(url).cloned()
     }
 
     pub fn set(&self, url: &str, entry: CacheEntry) -> Result<()> {
@@ -72,10 +61,6 @@ impl Cache {
     pub fn clear(&self) -> Result<()> {
         self.entries.lock().unwrap().clear();
         self.save()
-    }
-
-    pub fn dir(&self) -> &Path {
-        &self.dir
     }
 }
 
@@ -93,9 +78,6 @@ pub fn list(cache_dir: PathBuf) -> Result<()> {
         println!("  • {}", entry.url);
         println!("    → {}", entry.output);
         println!("    fetched: {}", entry.fetched_at);
-        if let Some(size) = entry.size {
-            println!("    size: {} bytes", size);
-        }
         println!();
     }
 
@@ -111,7 +93,6 @@ pub fn clear(cache_dir: PathBuf) -> Result<()> {
         std::fs::remove_file(&cache_file)?;
     }
 
-    info!("Cache cleared");
     println!("✅ Cache cleared");
     Ok(())
 }

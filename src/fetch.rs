@@ -1,27 +1,26 @@
 use anyhow::{Context, Result};
 use indicatif::{ProgressBar, ProgressStyle};
+use rayon::prelude::*;
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::Arc;
-use tokio::sync::Semaphore;
-use tracing::{info, warn};
+use std::sync::{Arc, Mutex};
 
 use crate::cache::Cache;
 use crate::config::{parse_file, Resource, SourceType};
 use crate::convert;
 
-pub async fn run(
+pub fn run(
     sources_file: PathBuf,
     parallel: usize,
     force: bool,
     dry_run: bool,
     cache_dir: PathBuf,
 ) -> Result<()> {
-    info!("Loading sources from: {}", sources_file.display());
+    println!("Loading sources from: {}", sources_file.display());
 
     let config = parse_file(&sources_file)?;
     let resource_count = config.resources.len();
-    info!("Found {} resources", resource_count);
+    println!("Found {} resources", resource_count);
 
     if dry_run {
         println!("\n📋 Resources to fetch:\n");
@@ -34,86 +33,81 @@ pub async fn run(
         return Ok(());
     }
 
-    let cache = Cache::new(cache_dir)?;
-    let client = reqwest::Client::builder()
+    let cache = Arc::new(Cache::new(cache_dir)?);
+    let client = reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(config.timeout))
         .user_agent("source/0.1.0")
+        .pool_max_idle_per_host(10)
+        .tcp_nodelay(true)
         .build()?;
 
-    let sem = Arc::new(Semaphore::new(parallel));
-    let mut tasks = Vec::new();
-
-    let pb = ProgressBar::new(resource_count as u64);
+    let pb = Arc::new(ProgressBar::new(resource_count as u64));
     pb.set_style(
-        ProgressStyle::with_template("{spinner:.green} [{elapsed_precise}] [{bar:40.cyan/blue}] {pos}/{len} {msg}")
-            .unwrap(),
+        ProgressStyle::with_template(
+            "{spinner:.green} [{elapsed_precise}] [{bar:40.cyan/blue}] {pos}/{len} {msg}",
+        )
+        .unwrap(),
     );
 
-    for resource in config.resources {
-        let permit = sem.clone().acquire_owned().await.unwrap();
-        let client = client.clone();
-        let cache = cache.clone();
-        let pb = pb.clone();
+    let errors: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
 
-        let task = tokio::spawn(async move {
-            let result = process_resource(&client, &resource, &cache, force).await;
-            drop(permit);
-            pb.inc(1);
-            result
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(parallel)
+        .build()?
+        .install(|| {
+            config.resources.into_par_iter().for_each(|resource| {
+                if let Err(e) = process_resource(&client, &resource, &cache, force) {
+                    errors
+                        .lock()
+                        .unwrap()
+                        .push(format!("{}: {}", resource.url, e));
+                }
+                pb.inc(1);
+            });
         });
-
-        tasks.push(task);
-    }
-
-    let mut errors = Vec::new();
-    for task in tasks {
-        match task.await? {
-            Ok(_) => {}
-            Err(e) => errors.push(e),
-        }
-    }
 
     pb.finish_with_message("Done");
 
+    let errors = errors.lock().unwrap();
     if !errors.is_empty() {
-        warn!("\n❌ {} errors occurred:", errors.len());
-        for e in &errors {
-            warn!("  • {}", e);
+        eprintln!("\n❌ {} errors occurred:", errors.len());
+        for e in errors.iter() {
+            eprintln!("  • {}", e);
         }
     }
 
-    info!("\n✅ Fetched {} resources", resource_count);
+    println!("\n✅ Fetched {} resources", resource_count);
     Ok(())
 }
 
-async fn process_resource(
-    client: &reqwest::Client,
+fn process_resource(
+    client: &reqwest::blocking::Client,
     resource: &Resource,
     cache: &Cache,
     force: bool,
 ) -> Result<()> {
-    info!("\n📦 Processing: {}", resource.url);
+    println!("\n📦 Processing: {}", resource.url);
 
     if !resource.description.is_empty() {
-        info!("   {}", resource.description);
+        println!("   {}", resource.description);
     }
 
     let output_path = PathBuf::from(&resource.output);
 
     if !force && output_path.exists() {
-        info!("  ⏭ Skipping (exists): {}", resource.output);
+        println!("  ⏭ Skipping (exists): {}", resource.output);
         return Ok(());
     }
 
     match resource.r#type {
-        SourceType::Http => fetch_http(client, resource, &output_path).await?,
+        SourceType::Http => fetch_http(client, resource, &output_path)?,
         SourceType::Git => clone_git(resource, &output_path)?,
     }
 
     if resource.convert == "markdown" {
         let converted = convert::to_markdown(&output_path)?;
         if converted != output_path {
-            info!("  📝 Converted to: {}", converted.display());
+            println!("  📝 Converted to: {}", converted.display());
         }
     }
 
@@ -121,16 +115,14 @@ async fn process_resource(
         url: resource.url.clone(),
         output: resource.output.clone(),
         fetched_at: chrono::Utc::now().to_rfc3339(),
-        content_type: None,
-        size: None,
     };
     cache.set(&resource.url, cache_entry)?;
 
     Ok(())
 }
 
-async fn fetch_http(
-    client: &reqwest::Client,
+fn fetch_http(
+    client: &reqwest::blocking::Client,
     resource: &Resource,
     output_path: &PathBuf,
 ) -> Result<()> {
@@ -139,13 +131,13 @@ async fn fetch_http(
 
     for attempt in 1..=max_retries {
         if attempt > 1 {
-            info!("  ↻ Retry {}/{}", attempt, max_retries);
-            tokio::time::sleep(std::time::Duration::from_secs(attempt)).await;
+            println!("  ↻ Retry {}/{}", attempt, max_retries);
+            std::thread::sleep(std::time::Duration::from_secs(attempt));
         }
 
-        match try_fetch(client, &resource.url, output_path).await {
+        match try_fetch(client, &resource.url, output_path) {
             Ok(size) => {
-                info!("  ✓ Fetched {} bytes to {}", size, output_path.display());
+                println!("  ✓ Fetched {} bytes to {}", size, output_path.display());
                 return Ok(());
             }
             Err(e) => {
@@ -157,15 +149,10 @@ async fn fetch_http(
     Err(last_error.unwrap_or_else(|| anyhow::anyhow!("Unknown error")))
 }
 
-async fn try_fetch(
-    client: &reqwest::Client,
-    url: &str,
-    output_path: &PathBuf,
-) -> Result<u64> {
+fn try_fetch(client: &reqwest::blocking::Client, url: &str, output_path: &PathBuf) -> Result<u64> {
     let response = client
         .get(url)
         .send()
-        .await
         .with_context(|| format!("Failed to fetch: {}", url))?;
 
     if !response.status().is_success() {
@@ -179,7 +166,6 @@ async fn try_fetch(
 
     let content = response
         .bytes()
-        .await
         .with_context(|| "Failed to read response body")?;
 
     std::fs::write(output_path, &content)
@@ -226,6 +212,6 @@ fn clone_git(resource: &Resource, output_path: &PathBuf) -> Result<()> {
         );
     }
 
-    info!("  ✓ Cloned to {}", output_path.display());
+    println!("  ✓ Cloned to {}", output_path.display());
     Ok(())
 }
