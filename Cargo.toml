@@ -1,0 +1,44 @@
+[package]
+name = "source"
+version = "0.1.0"
+edition = "2021"
+description = "Fetch and serve AI-ready documentation"
+license = "MIT"
+authors = ["af"]
+
+[dependencies]
+# CLI
+clap = { version = "4.5", features = ["derive", "env"] }
+
+# Async runtime
+tokio = { version = "1", features = ["full"] }
+
+# HTTP client
+reqwest = { version = "0.13", features = ["json", "stream", "rustls"], default-features = false }
+
+# HTML parsing
+scraper = "0.25"
+
+# Serialization
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+
+# Error handling
+anyhow = "1"
+thiserror = "2"
+
+# Logging
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# Utilities
+regex = "1"
+url = "2"
+indicatif = "0.18"
+chrono = "0.4"
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = true
+strip = true

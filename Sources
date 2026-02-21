@@ -1,0 +1,23 @@
+# Sources manifest for source CLI
+# AI-ready documentation fetcher
+
+# Example: Bun runtime documentation
+[[resources]]
+url = "https://bun.sh/docs"
+output = "./docs/bun"
+description = "Bun JavaScript runtime docs"
+convert = "markdown"
+
+# Example: Single file fetch
+[[resources]]
+url = "https://raw.githubusercontent.com/oven-sh/bun/main/README.md"
+output = "./docs/bun-readme.md"
+description = "Bun README"
+
+# Example: Git repository clone
+[[resources]]
+url = "https://github.com/vercel/ai"
+output = "./repos/vercel-ai"
+type = "git"
+depth = 1
+description = "Vercel AI SDK"
